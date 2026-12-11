@@ -1,17 +1,12 @@
 //! Blocking Si446x API
 
-use embedded_hal::{
-    delay::DelayNs,
-    digital::OutputPin,
-    spi::{Operation, SpiDevice},
-};
+mod transport;
+
+use embedded_hal::{delay::DelayNs, digital::OutputPin, spi::SpiDevice};
 
 use crate::{
-    Configuration, CtsConfig, DeviceState, FuncInfo, GetProperty, GpioPinConfig, GpioPinStatus,
-    PartInfo, PowerUp, SetProperty, State,
-    device::Device,
-    error::Error,
-    protocol::{command, opcode::READ_CMD_BUFF, response::is_cts_ready},
+    CtsConfig, DeviceState, FuncInfo, GpioPinConfig, GpioPinStatus, PartInfo, PowerUp, State,
+    device::Device, error::Error,
 };
 
 /// Blocking Si446x driver.
@@ -59,14 +54,7 @@ where
         values: &[u8],
         delay: &mut D,
     ) -> Result<(), Error<SPI::Error, SDN::Error>> {
-        let (request, length) = SetProperty {
-            group,
-            start,
-            values,
-        }
-        .encode()
-        .ok_or(Error::InvalidConfig)?;
-        self.command(&request[..length], &mut [], delay)
+        self.set_property_inner(group, start, values, delay)
     }
 
     /// Reads 1–16 contiguous properties into the caller's buffer.
@@ -81,15 +69,7 @@ where
         values: &mut [u8],
         delay: &mut D,
     ) -> Result<(), Error<SPI::Error, SDN::Error>> {
-        let count = u8::try_from(values.len()).map_err(|_| Error::InvalidConfig)?;
-        let request = GetProperty {
-            group,
-            start,
-            count,
-        }
-        .encode()
-        .ok_or(Error::InvalidConfig)?;
-        self.command(&request, values, delay)
+        self.get_property_inner(group, start, values, delay)
     }
 
     /// Validates and loads a WDS-style length-prefixed command stream.
@@ -98,22 +78,14 @@ where
     /// execute in order, with CTS waits; response data is discarded. Does not
     /// implicitly reset or power up the radio. SPI/CTS failures stop loading,
     /// leaving earlier commands applied; reset and reinitialize before retrying
-    /// if the state is uncertain. See [`Configuration`] for the format and limits.
+    /// if the state is uncertain. See [`crate::Configuration`] for the format and limits.
     /// `CHANGE_STATE(SLEEP)` skips the completion poll as in [`Self::change_state`].
     pub fn load_configuration<D: DelayNs>(
         &mut self,
         bytes: &[u8],
         delay: &mut D,
     ) -> Result<(), Error<SPI::Error, SDN::Error>> {
-        let config = Configuration::new(bytes).map_err(Error::InvalidConfiguration)?;
-        for request in config.commands() {
-            if request == command::ChangeState(State::Sleep).encode() {
-                self.change_state(State::Sleep, delay)?;
-            } else {
-                self.command(request, &mut [], delay)?;
-            }
-        }
-        Ok(())
+        self.load_configuration_inner(bytes, delay)
     }
 
     /// Configures GPIO/NIRQ/SDO pins and returns their current modes and levels.
@@ -124,10 +96,7 @@ where
         config: GpioPinConfig,
         delay: &mut D,
     ) -> Result<GpioPinStatus, Error<SPI::Error, SDN::Error>> {
-        let request = config.encode().ok_or(Error::InvalidConfig)?;
-        let mut bytes = [0; GpioPinStatus::LEN];
-        self.command(&request, &mut bytes, delay)?;
-        Ok(GpioPinStatus::from_bytes(bytes))
+        self.gpio_pin_cfg_inner(config, delay)
     }
 
     /// Requests a state transition using previously configured radio parameters.
@@ -143,13 +112,7 @@ where
         state: State,
         delay: &mut D,
     ) -> Result<(), Error<SPI::Error, SDN::Error>> {
-        let request = command::ChangeState(state).encode();
-        if state == State::Sleep {
-            self.wait_cts(delay)?;
-            self.write_request(&request)
-        } else {
-            self.command(&request, &mut [], delay)
-        }
+        self.change_state_inner(state, delay)
     }
 
     /// Reads the current operating state and channel.
@@ -160,9 +123,7 @@ where
         &mut self,
         delay: &mut D,
     ) -> Result<DeviceState, Error<SPI::Error, SDN::Error>> {
-        let mut bytes = [0; DeviceState::LEN];
-        self.command(&command::RequestDeviceState.encode(), &mut bytes, delay)?;
-        Ok(DeviceState::from_bytes(bytes))
+        self.request_device_state_inner(delay)
     }
 
     /// Boots the selected firmware image after hardware reset.
@@ -194,8 +155,7 @@ where
         config: PowerUp,
         delay: &mut D,
     ) -> Result<(), Error<SPI::Error, SDN::Error>> {
-        let request = config.encode().ok_or(Error::InvalidConfig)?;
-        self.command(&request, &mut [], delay)
+        self.power_up_inner(config, delay)
     }
 
     /// Reads chip identification information.
@@ -203,9 +163,7 @@ where
         &mut self,
         delay: &mut D,
     ) -> Result<PartInfo, Error<SPI::Error, SDN::Error>> {
-        let mut bytes = [0; PartInfo::LEN];
-        self.command(&command::PartInfo.encode(), &mut bytes, delay)?;
-        Ok(PartInfo::from_bytes(bytes))
+        self.part_info_inner(delay)
     }
 
     /// Reads the currently loaded firmware information.
@@ -213,9 +171,7 @@ where
         &mut self,
         delay: &mut D,
     ) -> Result<FuncInfo, Error<SPI::Error, SDN::Error>> {
-        let mut bytes = [0; FuncInfo::LEN];
-        self.command(&command::FuncInfo.encode(), &mut bytes, delay)?;
-        Ok(FuncInfo::from_bytes(bytes))
+        self.func_info_inner(delay)
     }
 
     /// Performs a hardware reset through the SDN pin.
@@ -223,11 +179,7 @@ where
         &mut self,
         delay: &mut D,
     ) -> Result<(), Error<SPI::Error, SDN::Error>> {
-        self.inner.sdn.set_high().map_err(Error::Sdn)?;
-        delay.delay_us(20);
-        self.inner.sdn.set_low().map_err(Error::Sdn)?;
-        delay.delay_ms(20);
-        Ok(())
+        self.reset_inner(delay)
     }
 
     /// Sends a raw command and reads its response after CTS becomes ready.
@@ -245,27 +197,12 @@ where
         response: &mut [u8],
         delay: &mut D,
     ) -> Result<(), Error<SPI::Error, SDN::Error>> {
-        if request.is_empty() {
-            return Err(Error::InvalidCommand);
-        }
-        self.wait_cts(delay)?;
-        self.write_request(request)?;
-        self.wait_cts(delay)?;
-        if !response.is_empty() {
-            self.read_response(response)?;
-        }
-        Ok(())
+        self.command_inner(request, response, delay)
     }
 
     /// Checks command readiness once.
     pub fn poll_cts(&mut self) -> Result<bool, Error<SPI::Error, SDN::Error>> {
-        let command = [READ_CMD_BUFF];
-        let mut status = [0];
-        self.inner
-            .spi
-            .transaction(&mut [Operation::Write(&command), Operation::Read(&mut status)])
-            .map_err(Error::Spi)?;
-        Ok(is_cts_ready(status[0]))
+        self.poll_cts_inner()
     }
 
     /// Polls command readiness until CTS is ready or the configured limit is reached.
@@ -273,40 +210,19 @@ where
         &mut self,
         delay: &mut D,
     ) -> Result<(), Error<SPI::Error, SDN::Error>> {
-        let config = self.inner.cts;
-        if config.max_attempts == 0 {
-            return Err(Error::InvalidConfig);
-        }
-        for attempt in 0..config.max_attempts {
-            if self.poll_cts()? {
-                return Ok(());
-            }
-            if attempt + 1 < config.max_attempts {
-                delay.delay_ns(config.poll_interval_ns);
-            }
-        }
-        Err(Error::CtsTimeout)
+        self.wait_cts_inner(delay)
     }
-
-    fn write_request(&mut self, request: &[u8]) -> Result<(), Error<SPI::Error, SDN::Error>> {
-        self.inner.spi.write(request).map_err(Error::Spi)
-    }
-
-    fn read_response(&mut self, response: &mut [u8]) -> Result<(), Error<SPI::Error, SDN::Error>> {
-        let command = [READ_CMD_BUFF];
-        let mut status = [0];
-        self.inner
-            .spi
-            .transaction(&mut [
-                Operation::Write(&command),
-                Operation::Read(&mut status),
-                Operation::Read(response),
-            ])
-            .map_err(Error::Spi)?;
-        if is_cts_ready(status[0]) {
-            Ok(())
-        } else {
-            Err(Error::InvalidResponse)
-        }
+    /// Reads all interrupt groups and acknowledges only the selected events.
+    ///
+    /// Set bits in `clear` mean acknowledge. Reserved CHIP bit 7 is rejected
+    /// before I/O. The response is a pre-clear snapshot, including unknown bits.
+    /// An SPI error or async cancellation may lose events already acknowledged;
+    /// this method provides no event queue or automatic recovery.
+    pub fn get_int_status<D: DelayNs>(
+        &mut self,
+        clear: crate::InterruptClear,
+        delay: &mut D,
+    ) -> Result<crate::InterruptStatus, Error<SPI::Error, SDN::Error>> {
+        self.get_int_status_inner(clear, delay)
     }
 }

@@ -2,6 +2,49 @@
 
 use super::{gpio::DriveStrength, state::State};
 
+/// Interrupt snapshot returned before the requested pending bits are cleared.
+///
+/// All bits are preserved, including unknown bits. Group pending/status must
+/// be inspected even when the interrupt summary is zero (sources disabled).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InterruptStatus {
+    /// Enabled interrupt summary pending bits.
+    pub interrupt_pending: u8,
+    /// Enabled interrupt summary status bits.
+    pub interrupt_status: u8,
+    /// Packet-handler latched events before acknowledgement.
+    pub ph_pending: u8,
+    /// Packet-handler current status (not cleared by acknowledgement).
+    pub ph_status: u8,
+    /// Modem latched events before acknowledgement.
+    pub modem_pending: u8,
+    /// Modem current status.
+    pub modem_status: u8,
+    /// Chip latched events before acknowledgement.
+    pub chip_pending: u8,
+    /// Chip current status.
+    pub chip_status: u8,
+}
+
+impl InterruptStatus {
+    /// Response data length excluding CTS.
+    pub const LEN: usize = 8;
+
+    /// Decodes a snapshot without filtering by summary or acknowledgement mask.
+    pub const fn from_bytes(bytes: [u8; Self::LEN]) -> Self {
+        Self {
+            interrupt_pending: bytes[0],
+            interrupt_status: bytes[1],
+            ph_pending: bytes[2],
+            ph_status: bytes[3],
+            modem_pending: bytes[4],
+            modem_status: bytes[5],
+            chip_pending: bytes[6],
+            chip_status: bytes[7],
+        }
+    }
+}
+
 /// Mode and sampled logic level returned for one radio pin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PinStatus {

@@ -1,5 +1,48 @@
 use si446x::{BootFunction, FuncInfo, PartInfo, PowerUp, protocol::command};
 
+#[test]
+fn interrupt_ack_masks_and_snapshot_preserve_wire_semantics() {
+    use si446x::{InterruptClear, InterruptStatus};
+    assert_eq!(InterruptClear::default(), InterruptClear::NONE);
+    for (clear, bytes) in [
+        (InterruptClear::NONE, [0x20, 0xff, 0xff, 0x7f]),
+        (InterruptClear::PACKET_TX, [0x20, 0xdf, 0xff, 0x5f]),
+        (InterruptClear::PACKET_RX, [0x20, 0xe7, 0xff, 0x5f]),
+        (
+            InterruptClear {
+                ph: 0xa5,
+                modem: 0x81,
+                chip: 0x7f,
+            },
+            [0x20, 0x5a, 0x7e, 0],
+        ),
+    ] {
+        assert_eq!(clear.encode(), Some(bytes));
+    }
+    assert_eq!(
+        InterruptClear {
+            chip: 0x80,
+            ..InterruptClear::NONE
+        }
+        .encode(),
+        None
+    );
+    let snapshot = InterruptStatus::from_bytes([0, 0, 0x81, 0x42, 0x24, 0x18, 0xa0, 0xc0]);
+    assert_eq!(
+        snapshot,
+        InterruptStatus {
+            interrupt_pending: 0,
+            interrupt_status: 0,
+            ph_pending: 0x81,
+            ph_status: 0x42,
+            modem_pending: 0x24,
+            modem_status: 0x18,
+            chip_pending: 0xa0,
+            chip_status: 0xc0
+        }
+    );
+}
+
 use si446x::{
     DeviceState, DriveStrength, GetProperty, GpioPinConfig, GpioPinStatus, PinConfig, PinStatus,
     SetProperty, State,

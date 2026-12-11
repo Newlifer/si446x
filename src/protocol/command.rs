@@ -2,6 +2,51 @@
 
 use super::opcode;
 
+/// Events to acknowledge, with set bits meaning clear (not wire clear masks).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct InterruptClear {
+    /// Packet-handler events to clear.
+    pub ph: u8,
+    /// Modem events to clear.
+    pub modem: u8,
+    /// Chip events to clear; reserved bit 7 is invalid.
+    pub chip: u8,
+}
+
+impl InterruptClear {
+    /// Observe without acknowledging any defined event.
+    pub const NONE: Self = Self {
+        ph: 0,
+        modem: 0,
+        chip: 0,
+    };
+    /// Acknowledge packet sent and the shared FIFO fault.
+    pub const PACKET_TX: Self = Self {
+        ph: 0x20,
+        modem: 0,
+        chip: 0x20,
+    };
+    /// Acknowledge packet received, primary CRC error, and the shared FIFO fault.
+    pub const PACKET_RX: Self = Self {
+        ph: 0x18,
+        modem: 0,
+        chip: 0x20,
+    };
+
+    /// Encodes active-low wire masks, rejecting reserved CHIP bit 7.
+    pub const fn encode(self) -> Option<[u8; 4]> {
+        if self.chip & 0x80 != 0 {
+            return None;
+        }
+        Some([
+            opcode::GET_INT_STATUS,
+            !self.ph,
+            !self.modem,
+            !self.chip & 0x7f,
+        ])
+    }
+}
+
 /// Maximum number of properties written in one command.
 pub const MAX_SET_PROPERTIES: usize = 12;
 /// Maximum number of properties read in one command.
