@@ -16,6 +16,8 @@ pub struct PollBudget {
 pub enum Operation {
     /// Configure and verify the radio.
     Configure,
+    /// Wake the radio and confirm READY.
+    Wake,
 }
 
 /// State/event being awaited.
@@ -25,7 +27,7 @@ pub enum WaitPhase {
     Ready,
 }
 
-/// High-level errors currently implemented by blocking configure.
+/// Errors returned by the implemented high-level blocking operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RadioError<SpiE, SdnE> {
     /// Low-level transport or pin error.

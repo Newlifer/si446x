@@ -1,6 +1,7 @@
 //! Blocking Si446x API
 
 mod configure;
+mod state;
 mod transport;
 
 use embedded_hal::{delay::DelayNs, digital::OutputPin, spi::SpiDevice};

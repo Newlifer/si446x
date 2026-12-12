@@ -1,6 +1,6 @@
 //! C2A configure without a persistent state cache.
 use super::*;
-use crate::{BootFunction, Operation, PollBudget, RadioError, RadioProfile, WaitPhase};
+use crate::{BootFunction, Operation, PollBudget, RadioError, RadioProfile};
 
 impl<SPI: SpiDevice<u8>, SDN: OutputPin> Si446x<SPI, SDN> {
     /// Resets and configures an unpatched Si4463-C2A using trusted WDS settings.
@@ -43,19 +43,9 @@ impl<SPI: SpiDevice<u8>, SDN: OutputPin> Si446x<SPI, SDN> {
             self.command_inner(request, &mut [], delay)?;
         }
         self.change_state_inner(State::Ready, delay)?;
-        for attempt in 0..budget.max_attempts.get() {
-            if self.request_device_state_inner(delay)?.state() == Some(State::Ready) {
-                // Apply the FIFO mode only after READY is confirmed.
-                self.fifo_info_inner(crate::packet::FifoReset::Both, delay)?;
-                return Ok(part);
-            }
-            if attempt + 1 < budget.max_attempts.get() {
-                delay.delay_ns(budget.interval_ns);
-            }
-        }
-        Err(RadioError::Timeout {
-            operation: Operation::Configure,
-            phase: WaitPhase::Ready,
-        })
+        self.wait_ready_inner(Operation::Configure, budget, delay)?;
+        // Apply the FIFO mode only after READY is confirmed.
+        self.fifo_info_inner(crate::packet::FifoReset::Both, delay)?;
+        Ok(part)
     }
 }

@@ -304,12 +304,51 @@ macro_rules! transport_tests {
                 }))
             );
             assert_eq!(
-                run!(radio.load_configuration(&[1, 0, 2, 0x34, 4, 0], &mut delay)),
+                run!(radio.load_configuration(&[1, 0, 1, 0x77, 0], &mut delay)),
                 Err(Error::InvalidConfiguration(
                     ConfigurationError::InvalidCommand { offset: 2 }
                 ))
             );
             assert_eq!(run!(radio.load_configuration(&[0], &mut delay)), Ok(()));
+            script.done();
+        }
+
+        #[test]
+        fn loader_checks_transport_limits_for_the_entire_stream_before_io() {
+            let (mut radio, mut delay, script) = setup(vec![]);
+            for opcode in [0x44, 0x50, 0x51, 0x53, 0x57, 0x66, 0x77] {
+                assert_eq!(
+                    run!(radio.load_configuration(&[1, 0, 1, opcode, 0], &mut delay)),
+                    Err(Error::InvalidConfiguration(
+                        ConfigurationError::InvalidCommand { offset: 2 }
+                    ))
+                );
+            }
+            for length in [17, 255] {
+                let mut bytes = vec![1, 0, length];
+                bytes.extend(vec![0; usize::from(length)]);
+                bytes.push(0);
+                assert_eq!(
+                    run!(radio.load_configuration(&bytes, &mut delay)),
+                    Err(Error::InvalidConfiguration(
+                        ConfigurationError::InvalidLength { offset: 2, length }
+                    ))
+                );
+            }
+            script.done();
+        }
+
+        #[test]
+        fn loader_trusts_wds_command_parameters() {
+            // Deliberately invalid typed-command parameters: the loader must
+            // transmit them unchanged rather than act as a semantic validator.
+            let mut steps = exchange(&[0x11, 0x20, 0, 0], &[]);
+            steps.extend(exchange(&[0x34, 4], &[]));
+            let (mut radio, mut delay, script) = setup(steps);
+            assert_eq!(
+                run!(radio.load_configuration(&[4, 0x11, 0x20, 0, 0, 2, 0x34, 4, 0], &mut delay)),
+                Ok(())
+            );
             script.done();
         }
 

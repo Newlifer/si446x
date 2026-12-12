@@ -2,6 +2,8 @@
 
 #[path = "configure_tests.rs"]
 mod configure;
+#[path = "state_tests.rs"]
+mod state;
 
 // The scripted mock mirrors tests/transport.rs so these unit tests can reach
 // private E3 helpers without exporting a public FIFO API.
