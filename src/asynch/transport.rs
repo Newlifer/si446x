@@ -54,6 +54,9 @@ where
         delay: &mut D,
     ) -> Result<(), Error<SPI::Error, SDN::Error>> {
         let config = Configuration::new(bytes).map_err(Error::InvalidConfiguration)?;
+        config
+            .validate_loader()
+            .map_err(Error::InvalidConfiguration)?;
         for request in config.commands() {
             if request == command::ChangeState(State::Sleep).encode() {
                 self.change_state_inner(State::Sleep, delay).await?;

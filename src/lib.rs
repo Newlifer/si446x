@@ -22,7 +22,11 @@ pub mod error;
     reason = "shared scripted mock includes helpers for other transport scenarios"
 )]
 mod primitive_tests;
+pub mod profile;
 pub mod protocol;
+pub mod radio;
+pub use profile::{ProfileError, RadioProfile};
+pub use radio::{Operation, PollBudget, RadioError, WaitPhase};
 
 pub use configuration::{Configuration, ConfigurationError};
 pub use device::CtsConfig;

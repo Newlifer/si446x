@@ -76,6 +76,10 @@ where
 
     /// Validates and loads a WDS-style length-prefixed command stream.
     ///
+    /// Checks framing and loader limits (1–16 byte records, no direct FIFO/FRR
+    /// or READ_CMD_BUFF operations). Other command payloads are trusted WDS
+    /// output; their parameters and target compatibility are not validated.
+    ///
     /// The entire stream is validated before the first SPI operation. Commands
     /// execute in order, with CTS waits; response data is discarded. Does not
     /// implicitly reset or power up the radio. Errors or cancellation leave

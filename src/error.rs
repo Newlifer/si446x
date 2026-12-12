@@ -15,6 +15,6 @@ pub enum Error<SpiError, SdnError> {
     InvalidCommand,
     /// The driver configuration is invalid.
     InvalidConfig,
-    /// A prepared command stream failed structural validation before SPI I/O.
+    /// A prepared stream failed framing or loader checks before SPI I/O.
     InvalidConfiguration(crate::configuration::ConfigurationError),
 }

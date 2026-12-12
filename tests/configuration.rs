@@ -39,26 +39,14 @@ fn requires_terminator_and_rejects_trailing_data() {
 
 #[test]
 fn checks_lengths_and_truncation_with_record_offsets() {
-    error(
-        &[17],
-        E::InvalidLength {
-            offset: 0,
-            length: 17,
-        },
-    );
-    error(
-        &[255],
-        E::InvalidLength {
-            offset: 0,
-            length: 255,
-        },
-    );
+    error(&[17], E::Truncated { offset: 0 });
+    error(&[255], E::Truncated { offset: 0 });
     error(&[1, 0, 3, 0x11], E::Truncated { offset: 2 });
     error(&[1], E::Truncated { offset: 0 });
 }
 
 #[test]
-fn rejects_bad_known_command_lengths_and_parameters() {
+fn accepts_opaque_commands_regardless_of_parameters() {
     for command in [
         vec![0x11, 0x20, 0, 0],
         vec![0x11, 0x20, 2, 0, 1],
@@ -82,9 +70,16 @@ fn rejects_bad_known_command_lengths_and_parameters() {
         vec![0x13, 0, 0, 0, 0, 0, 0, 1],
     ] {
         let mut bytes = vec![command.len() as u8];
-        bytes.extend(command);
+        bytes.extend(&command);
         bytes.push(0);
-        error(&bytes, E::InvalidCommand { offset: 0 });
+        let result = Configuration::new(&bytes);
+        assert!(result.is_ok());
+        if let Ok(config) = result {
+            assert_eq!(
+                config.commands().collect::<Vec<_>>(),
+                vec![command.as_slice()]
+            );
+        }
     }
 }
 
@@ -97,9 +92,29 @@ fn accepts_maximum_property_record_and_full_read_range() {
 }
 
 #[test]
-fn rejects_direct_operations_that_cannot_use_command_transport() {
+fn framing_does_not_interpret_direct_operation_opcodes() {
     for opcode in [0x44, 0x50, 0x51, 0x53, 0x57, 0x66, 0x77] {
-        error(&[1, opcode, 0], E::InvalidCommand { offset: 0 });
+        assert!(Configuration::new(&[1, opcode, 0]).is_ok());
+    }
+}
+
+#[test]
+fn accepts_records_up_to_the_full_length_byte_range() {
+    for length in [17, 255] {
+        let mut bytes = vec![length];
+        bytes.extend(vec![0; usize::from(length)]);
+        bytes.push(0);
+        let result = Configuration::new(&bytes);
+        assert!(result.is_ok());
+        if let Ok(config) = result {
+            assert_eq!(
+                config
+                    .commands()
+                    .map(|record| record.len())
+                    .collect::<Vec<_>>(),
+                vec![usize::from(length)]
+            );
+        }
     }
 }
 

@@ -1,13 +1,13 @@
 //! Validation of prepared, length-prefixed radio command streams.
 
-use crate::protocol::{command, gpio, opcode};
+use crate::protocol::opcode;
 
-/// Structural error in a prepared command stream.
+/// Structural error or unsupported record in a prepared command stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConfigurationError {
     /// No final zero-length terminator was found.
     MissingTerminator,
-    /// A record exceeds the 16-byte command buffer.
+    /// A record exceeds the loader's 16-byte command buffer.
     InvalidLength {
         /// Byte offset of the record's length prefix.
         offset: usize,
@@ -24,25 +24,20 @@ pub enum ConfigurationError {
         /// Byte offset immediately after the terminator.
         offset: usize,
     },
-    /// A recognized command has an invalid length or parameter structure.
+    /// A command cannot use the loader transport, or an expected command is malformed.
     InvalidCommand {
         /// Byte offset of the record's length prefix.
         offset: usize,
     },
 }
 
-/// A fully validated borrowed configuration stream, without allocation.
+/// A borrowed configuration stream with validated framing, without allocation.
 ///
-/// Format: `[length, command bytes..., length, command bytes..., 0]`, matching
-/// WDS command arrays. Each command is 1–16 bytes; the final zero is mandatory
-/// and must be the last byte. `[0]` is a valid empty configuration.
-///
-/// Known typed commands are checked for length, reserved bits, counts and
-/// ranges. Other command payloads are opaque: framing validation cannot check
-/// their opcodes, property IDs/values, firmware compatibility or RF settings.
-/// Direct FIFO/FRR operations and READ_CMD_BUFF are rejected because they do
-/// not use the normal command/CTS transport. Firmware patch streams should be
-/// sent through the raw API separately, before booting the application.
+/// Format: `[length, command bytes..., length, command bytes..., 0]`.
+/// Records contain 1–255 opaque bytes. The final zero must be the last byte;
+/// `[0]` is a valid empty stream. Opcodes and parameters are not validated.
+/// Compatibility with the target chip, revision and board is the caller's
+/// responsibility. Radio loaders separately check transport restrictions.
 ///
 /// ```
 /// use si446x::{Configuration, ConfigurationError};
@@ -59,7 +54,7 @@ pub struct Configuration<'a> {
 }
 
 impl<'a> Configuration<'a> {
-    /// Validates the entire stream without touching hardware.
+    /// Validates framing only, without interpreting commands or touching hardware.
     pub fn new(bytes: &'a [u8]) -> Result<Self, ConfigurationError> {
         let mut offset = 0;
         while offset < bytes.len() {
@@ -70,18 +65,12 @@ impl<'a> Configuration<'a> {
                 }
                 return Ok(Self { bytes });
             }
-            if length > 16 {
-                return Err(ConfigurationError::InvalidLength { offset, length });
-            }
             let start = offset + 1;
             let count = usize::from(length);
             if count > bytes.len() - start {
                 return Err(ConfigurationError::Truncated { offset });
             }
             let end = start + count;
-            if !valid_command(&bytes[start..end]) {
-                return Err(ConfigurationError::InvalidCommand { offset });
-            }
             offset = end;
         }
         Err(ConfigurationError::MissingTerminator)
@@ -105,46 +94,31 @@ impl<'a> Configuration<'a> {
             Some(payload)
         })
     }
-}
 
-fn valid_command(bytes: &[u8]) -> bool {
-    match bytes[0] {
-        opcode::SET_PROPERTY => {
-            bytes.len() >= 5
-                && usize::from(bytes[2]) == bytes.len() - 4
-                && command::valid_property_range(
-                    bytes[3],
-                    usize::from(bytes[2]),
-                    command::MAX_SET_PROPERTIES,
-                )
-        }
-        opcode::GET_PROPERTY => {
-            bytes.len() == 4
-                && command::valid_property_range(
-                    bytes[3],
-                    usize::from(bytes[2]),
-                    command::MAX_GET_PROPERTIES,
-                )
-        }
-        opcode::GPIO_PIN_CFG => gpio::valid_request(bytes),
-        opcode::CHANGE_STATE => bytes.len() == 2 && matches!(bytes[1], 0..=3 | 5..=8),
-        opcode::NOP | opcode::PART_INFO | opcode::FUNC_INFO | opcode::REQUEST_DEVICE_STATE => {
-            bytes.len() == 1
-        }
-        opcode::POWER_UP => {
-            if bytes.len() != 7 || !matches!(bytes[1], 0 | 1 | 0x80 | 0x81) || bytes[2] != 0 {
-                return false;
+    /// Checks the normal command/CTS loader, not command parameters or RF settings.
+    pub(crate) fn validate_loader(self) -> Result<(), ConfigurationError> {
+        let mut offset = 0;
+        for command in self.commands() {
+            if command.len() > 16 {
+                return Err(ConfigurationError::InvalidLength {
+                    offset,
+                    length: command.len() as u8,
+                });
             }
-            let frequency = u32::from_be_bytes([bytes[3], bytes[4], bytes[5], bytes[6]]);
-            (25_000_000..=32_000_000).contains(&frequency)
+            if matches!(
+                command[0],
+                opcode::READ_CMD_BUFF
+                    | opcode::WRITE_TX_FIFO
+                    | opcode::READ_RX_FIFO
+                    | opcode::FRR_A_READ
+                    | opcode::FRR_B_READ
+                    | opcode::FRR_C_READ
+                    | opcode::FRR_D_READ
+            ) {
+                return Err(ConfigurationError::InvalidCommand { offset });
+            }
+            offset += 1 + command.len();
         }
-        opcode::READ_CMD_BUFF
-        | opcode::WRITE_TX_FIFO
-        | opcode::READ_RX_FIFO
-        | opcode::FRR_A_READ
-        | opcode::FRR_B_READ
-        | opcode::FRR_C_READ
-        | opcode::FRR_D_READ => false,
-        _ => true,
+        Ok(())
     }
 }
