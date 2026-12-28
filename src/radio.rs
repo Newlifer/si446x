@@ -18,6 +18,8 @@ pub enum Operation {
     Configure,
     /// Wake the radio and confirm READY.
     Wake,
+    /// Transmit one packet and confirm automatic READY.
+    Send,
 }
 
 /// State/event being awaited.
@@ -25,6 +27,8 @@ pub enum Operation {
 pub enum WaitPhase {
     /// Confirmed READY state.
     Ready,
+    /// Packet-handler PACKET_SENT event.
+    PacketSent,
 }
 
 /// Errors returned by the implemented high-level blocking operations.
@@ -46,6 +50,49 @@ pub enum RadioError<SpiE, SdnE> {
         /// Phase whose budget was exhausted.
         phase: WaitPhase,
     },
+    /// Payload is empty or exceeds the supported 64-byte FIFO.
+    InvalidPayloadLength {
+        /// Supplied payload length; WDS length is not read back.
+        actual: usize,
+    },
+    /// A shared FIFO underflow/overflow fault was detected during TX.
+    TxFifoFault,
+    /// TX failed and the subsequent shutdown attempt also failed.
+    RecoveryFailed {
+        /// Operation whose recovery failed.
+        operation: Operation,
+        /// Original failure after TX might have started.
+        original: CompletionCause<SpiE, SdnE>,
+        /// Failure of the independent shutdown attempt.
+        recovery: RecoveryError<SpiE, SdnE>,
+    },
+}
+
+/// Original failure preserved when TX shutdown fails.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompletionCause<SpiE, SdnE> {
+    /// Low-level transport failure.
+    Driver(Error<SpiE, SdnE>),
+    /// Exhausted event/state polling budget.
+    Timeout {
+        /// Phase whose budget was exhausted.
+        phase: WaitPhase,
+    },
+    /// Shared FIFO underflow/overflow fault.
+    TxFifoFault,
+}
+
+impl<SpiE, SdnE> From<Error<SpiE, SdnE>> for CompletionCause<SpiE, SdnE> {
+    fn from(error: Error<SpiE, SdnE>) -> Self {
+        Self::Driver(error)
+    }
+}
+
+/// Failure during an attempted hardware recovery.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecoveryError<SpiE, SdnE> {
+    /// Low-level failure (SDN for packet TX shutdown).
+    Driver(Error<SpiE, SdnE>),
 }
 
 impl<SpiE, SdnE> From<Error<SpiE, SdnE>> for RadioError<SpiE, SdnE> {

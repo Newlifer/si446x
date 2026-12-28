@@ -2,6 +2,8 @@
 
 #[path = "configure_tests.rs"]
 mod configure;
+#[path = "send_tests.rs"]
+mod send;
 #[path = "state_tests.rs"]
 mod state;
 
