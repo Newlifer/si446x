@@ -74,6 +74,7 @@ impl<SPI: SpiDevice<u8>, SDN: OutputPin> Si446x<SPI, SDN> {
         delay: &mut D,
     ) -> Result<(), CompletionCause<SPI::Error, SDN::Error>> {
         self.start_tx_inner(delay)?;
+        delay.delay_ms(30);
         let mut events = Events::default();
         for attempt in 0..budget.max_attempts.get() {
             self.tx_snapshot_inner(&mut events, delay)?;
