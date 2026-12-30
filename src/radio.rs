@@ -20,6 +20,8 @@ pub enum Operation {
     Wake,
     /// Transmit one packet and confirm automatic READY.
     Send,
+    /// Receive one packet and complete RX cleanup.
+    Receive,
 }
 
 /// State/event being awaited.
@@ -29,6 +31,15 @@ pub enum WaitPhase {
     Ready,
     /// Packet-handler PACKET_SENT event.
     PacketSent,
+    /// Packet-handler PACKET_RX event.
+    PacketReceived,
+}
+
+/// Received payload information; no CRC bytes are included.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PacketInfo {
+    /// Number of bytes read from RX FIFO.
+    pub len: usize,
 }
 
 /// Errors returned by the implemented high-level blocking operations.
@@ -57,18 +68,29 @@ pub enum RadioError<SpiE, SdnE> {
     },
     /// A shared FIFO underflow/overflow fault was detected during TX.
     TxFifoFault,
-    /// TX failed and the subsequent shutdown attempt also failed.
+    /// A shared FIFO fault or an invalid RX FIFO count was detected.
+    RxFifoFault,
+    /// The packet handler reported a primary CRC error.
+    InvalidPacket,
+    /// The caller's buffer cannot hold the received payload.
+    BufferTooSmall {
+        /// Received FIFO count (one for an empty buffer rejected before I/O).
+        required: usize,
+        /// Supplied buffer capacity.
+        actual: usize,
+    },
+    /// A required completion or hardware recovery failed.
     RecoveryFailed {
         /// Operation whose recovery failed.
         operation: Operation,
-        /// Original failure after TX might have started.
+        /// Outcome selected before completion failed.
         original: CompletionCause<SpiE, SdnE>,
-        /// Failure of the independent shutdown attempt.
+        /// Failure of RX completion or TX shutdown.
         recovery: RecoveryError<SpiE, SdnE>,
     },
 }
 
-/// Original failure preserved when TX shutdown fails.
+/// Selected outcome preserved when completion or recovery fails.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompletionCause<SpiE, SdnE> {
     /// Low-level transport failure.
@@ -80,6 +102,19 @@ pub enum CompletionCause<SpiE, SdnE> {
     },
     /// Shared FIFO underflow/overflow fault.
     TxFifoFault,
+    /// A packet was received; completion must still succeed.
+    PacketCompleted,
+    /// Primary CRC error.
+    InvalidPacket,
+    /// Shared FIFO fault or invalid RX count.
+    RxFifoFault,
+    /// Received data exceeds the caller's buffer capacity.
+    BufferTooSmall {
+        /// Received byte count.
+        required: usize,
+        /// Supplied capacity.
+        actual: usize,
+    },
 }
 
 impl<SpiE, SdnE> From<Error<SpiE, SdnE>> for CompletionCause<SpiE, SdnE> {
@@ -93,6 +128,8 @@ impl<SpiE, SdnE> From<Error<SpiE, SdnE>> for CompletionCause<SpiE, SdnE> {
 pub enum RecoveryError<SpiE, SdnE> {
     /// Low-level failure (SDN for packet TX shutdown).
     Driver(Error<SpiE, SdnE>),
+    /// RX completion exhausted its READY budget.
+    ReadyTimeout,
 }
 
 impl<SpiE, SdnE> From<Error<SpiE, SdnE>> for RadioError<SpiE, SdnE> {

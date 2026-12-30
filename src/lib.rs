@@ -26,7 +26,9 @@ pub mod profile;
 pub mod protocol;
 pub mod radio;
 pub use profile::{ProfileError, RadioProfile};
-pub use radio::{CompletionCause, Operation, PollBudget, RadioError, RecoveryError, WaitPhase};
+pub use radio::{
+    CompletionCause, Operation, PacketInfo, PollBudget, RadioError, RecoveryError, WaitPhase,
+};
 
 pub use configuration::{Configuration, ConfigurationError};
 pub use device::CtsConfig;

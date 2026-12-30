@@ -63,6 +63,13 @@ impl<SPI: SpiDevice<u8>, SDN: OutputPin> Si446x<SPI, SDN> {
                         phase,
                     },
                     CompletionCause::TxFifoFault => RadioError::TxFifoFault,
+                    // RX-only outcomes are never produced by send_started_inner.
+                    CompletionCause::PacketCompleted => RadioError::Driver(Error::InvalidResponse),
+                    CompletionCause::InvalidPacket => RadioError::InvalidPacket,
+                    CompletionCause::RxFifoFault => RadioError::RxFifoFault,
+                    CompletionCause::BufferTooSmall { required, actual } => {
+                        RadioError::BufferTooSmall { required, actual }
+                    }
                 })
             }
         }
