@@ -46,6 +46,7 @@ fn prepare(payload: &[u8]) -> Vec<Step> {
 fn started(payload: &[u8]) -> Vec<Step> {
     let mut steps = prepare(payload);
     steps.extend(exchange(&[0x31, 0, 0x30, 0, 0, 0, 0], &[]));
+    steps.push(Step::Delay(30_000_000));
     steps
 }
 fn shutdown(steps: &mut Vec<Step>, fail: bool) {
@@ -106,6 +107,10 @@ fn each_spi_failure_stops_and_only_possible_tx_attempts_shutdown() {
                 continue;
             }
             let mut steps = success(&payload);
+            // The committed TX startup delay cannot report a HAL error.
+            if matches!(steps[index], Step::Delay(_)) {
+                continue;
+            }
             let failed = failing(steps.remove(index));
             steps.truncate(index);
             steps.push(failed);
