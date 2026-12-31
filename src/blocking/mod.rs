@@ -1,6 +1,7 @@
 //! Blocking Si446x API
 
 mod configure;
+mod gpio;
 mod receive;
 mod send;
 mod state;

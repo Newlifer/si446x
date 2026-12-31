@@ -49,6 +49,8 @@ pub enum RadioError<SpiE, SdnE> {
     Driver(Error<SpiE, SdnE>),
     /// Profile framing, loader or boot-sequence validation failure.
     Profile(ProfileError),
+    /// A GPIO mode is not documented for the selected radio GPIO.
+    InvalidGpioConfig,
     /// Chip does not identify as Si4463-C2A.
     UnsupportedDevice {
         /// Complete identification reply.

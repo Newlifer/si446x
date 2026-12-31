@@ -2,6 +2,8 @@
 
 #[path = "configure_tests.rs"]
 mod configure;
+#[path = "gpio_tests.rs"]
+mod gpio;
 #[path = "receive_tests.rs"]
 mod receive;
 #[path = "send_tests.rs"]

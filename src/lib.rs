@@ -16,6 +16,8 @@ mod packet;
 #[cfg(test)]
 extern crate std;
 pub mod error;
+pub mod gpio;
+pub use gpio::{GpioConfig, GpioFunction, GpioPinSettings, GpioStatus, PinMode};
 #[cfg(test)]
 #[allow(
     dead_code,
